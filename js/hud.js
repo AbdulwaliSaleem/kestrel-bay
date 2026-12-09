@@ -5,7 +5,8 @@ window.KB = window.KB || {};
   const $ = id => document.getElementById(id);
   const el = {
     cash: $('cash'), stars: $('stars'), weap: $('weap'), hp: $('hp'), mission: $('mission'), mtitle: $('mtitle'), mtext: $('mtext'), mtime: $('mtime'),
-    tip: $('tip'), big: $('big'), feed: $('feed'), radio: $('radio'), zone: $('zone'), speed: $('speed'), spv: $('spv'), cross: $('cross'), map: $('minimap')
+    tip: $('tip'), big: $('big'), feed: $('feed'), radio: $('radio'), zone: $('zone'), speed: $('speed'), spv: $('spv'), cross: $('cross'), map: $('minimap'),
+    nitro: $('nitro'), nitrobar: $('nitrobar'), mapscreen: $('mapscreen'), bigmap: $('bigmap')
   };
   let shownCash = 0, tipT = 0, bigT = 0, radioT = 0, zoneT = 0, lastStars = '', lastWeap = '';
   const mctx = el.map.getContext('2d');
@@ -43,6 +44,28 @@ window.KB = window.KB || {};
     zone(name) { el.zone.textContent = name; el.zone.style.opacity = 1; zoneT = 3; },
     speed(kmh) { if (kmh == null) { el.speed.style.display = 'none'; return; } el.speed.style.display = 'block'; el.spv.textContent = Math.round(kmh); },
     cross(on) { el.cross.style.display = on ? 'block' : 'none'; },
+    nitro(v) { if (v == null) { el.nitrobar.style.display = 'none'; return; } el.nitrobar.style.display = 'block'; el.nitro.style.width = Math.round(v * 100) + '%'; },
+    // full-screen city map; returns the world point under a click
+    bigMap(st) {
+      const Wd = KB.world, cv = el.bigmap, S = cv.width, c = cv.getContext('2d'), span = Wd.MAPMAX - Wd.MAPMIN, k = S / span;
+      const P = (x, z) => [(x - Wd.MAPMIN) * k, (z - Wd.MAPMIN) * k];
+      c.clearRect(0, 0, S, S); c.drawImage(Wd.mapCanvas, 0, 0, S, S);
+      if (st.route && st.route.length > 1) { c.beginPath(); st.route.forEach((p, i) => { const [a, b] = P(p.x, p.z); if (i) c.lineTo(a, b); else c.moveTo(a, b); }); c.lineJoin = 'round'; c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 10; c.stroke(); c.strokeStyle = st.routeColor || '#ffd27a'; c.lineWidth = 5; c.stroke(); }
+      for (const b of st.blips) {
+        const [a, bb] = P(b.x, b.z), s = Math.max(5, b.size * 0.9); c.fillStyle = b.color; c.strokeStyle = '#000'; c.lineWidth = 2.5; c.beginPath();
+        if (b.shape === 'sq') c.rect(a - s, bb - s, s * 2, s * 2); else c.arc(a, bb, s, 0, Math.PI * 2);
+        c.stroke(); c.fill();
+        if (b.label) { c.fillStyle = '#000'; c.font = 'bold 13px Rubik,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.label, a, bb + 1); }
+      }
+      if (st.waypoint) { const [a, b] = P(st.waypoint.x, st.waypoint.z); c.fillStyle = '#c08bff'; c.strokeStyle = '#000'; c.lineWidth = 3; c.beginPath(); c.moveTo(a, b); c.lineTo(a - 9, b - 22); c.lineTo(a + 9, b - 22); c.closePath(); c.stroke(); c.fill(); }
+      const [px, pz] = P(st.x, st.z); c.save(); c.translate(px, pz); c.rotate(Math.atan2(Math.cos(st.heading), Math.sin(st.heading)) + Math.PI / 2);
+      c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; c.beginPath(); c.moveTo(0, -13); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.closePath(); c.stroke(); c.fill(); c.restore();
+    },
+    mapPoint(ev) {
+      const Wd = KB.world, cv = el.bigmap, r = cv.getBoundingClientRect(), span = Wd.MAPMAX - Wd.MAPMIN;
+      return { x: Wd.MAPMIN + (ev.clientX - r.left) / r.width * span, z: Wd.MAPMIN + (ev.clientY - r.top) / r.height * span };
+    },
+    showMap(on) { el.mapscreen.style.display = on ? 'flex' : 'none'; },
     tick(dt) {
       if (tipT > 0 && (tipT -= dt) <= 0) el.tip.style.display = 'none';
       if (bigT > 0 && (bigT -= dt) <= 0) el.big.style.opacity = 0;
@@ -63,6 +86,11 @@ window.KB = window.KB || {};
       c.restore();
       const cs = Math.cos(phi), sn = Math.sin(phi);
       c.save(); c.beginPath(); c.arc(r, r, r - 2, 0, Math.PI * 2); c.clip();
+      if (st.route && st.route.length > 1) { // GPS line
+        c.beginPath();
+        st.route.forEach((p, i) => { const dx = (p.x - st.x) * k, dz = (p.z - st.z) * k, sx = r + dx * cs - dz * sn, sy = r + dx * sn + dz * cs; if (i) c.lineTo(sx, sy); else c.moveTo(sx, sy); });
+        c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 13; c.stroke(); c.strokeStyle = st.routeColor || '#ffd27a'; c.lineWidth = 7; c.stroke();
+      }
       for (const b of st.blips) {
         let dx = (b.x - st.x) * k, dz = (b.z - st.z) * k, sx = dx * cs - dz * sn, sy = dx * sn + dz * cs;
         const d = Math.hypot(sx, sy), lim = r - 16;
@@ -133,6 +161,7 @@ window.KB = window.KB || {};
   hold('tFire', 'touchFire'); hold('tJump', 'touchJump');
   $('tCar').addEventListener('touchstart', e => { e.preventDefault(); edges.add('KeyF'); }, { passive: false });
   $('tRadio').addEventListener('touchstart', e => { e.preventDefault(); edges.add('KeyR'); }, { passive: false });
+  el.map.addEventListener('click', () => { I.mapClick = true; });
 
   I.state = function () {
     const k = c => keys.has(c);
@@ -143,9 +172,10 @@ window.KB = window.KB || {};
       mx, my, sprint: k('ShiftLeft') || k('ShiftRight') || Math.hypot(I.touchMove.x, I.touchMove.y) > 0.95,
       jump: k('Space') || I.touchJump, fire: I.mouseDown || I.touchFire || k('KeyK'), horn: k('KeyH'),
       enter: edges.has('KeyF') || edges.has('KeyE'), weapon: edges.has('KeyQ'), radio: edges.has('KeyR'),
-      pause: edges.has('KeyP') || edges.has('Escape'), lookDX: I.lookDX, lookDY: I.lookDY, lastLook: I.lastLook
+      pause: edges.has('KeyP') || edges.has('Escape'), lookDX: I.lookDX, lookDY: I.lookDY, lastLook: I.lastLook,
+      map: edges.has('KeyM') || I.mapClick, nitro: k('KeyN')
     };
-    edges.clear(); I.lookDX = 0; I.lookDY = 0;
+    edges.clear(); I.lookDX = 0; I.lookDY = 0; I.mapClick = false;
     return out;
   };
   I.reset = function () { keys.clear(); edges.clear(); I.mouseDown = false; I.lookDX = I.lookDY = 0; };

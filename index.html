@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Kestrel Bay</title>
-<meta name="claude:search" content="Kestrel Bay is an original open-world crime and driving game that runs in the browser. You explore a sunny low-poly coastal city on foot or by car, take cars, run courier jobs and street races, and escape police chases driven by a five-star wanted level. It has a day and night cycle, traffic, pedestrians, a minimap and procedural radio stations, in the style of a third-person sandbox action game.">
+<meta name="claude:search" content="Kestrel Bay is an original open-world crime and driving game that runs in the browser. You explore a sunny low-poly coastal city on foot or by car, run jobs and street races, hit beach stunt ramps, and escape police cars and a helicopter under a five-star wanted level. It has nitro, explosions, day and night, traffic, a GPS minimap with a full city map and generated radio, in the style of a third-person sandbox action game.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Rubik:wght@400;600;800&display=swap">
 <style>
@@ -33,7 +33,13 @@ html,body{height:100%;margin:0;background:#0d1020;color:var(--ink);font:16px/1.4
 #mtime{font:400 26px/1 Anton,Impact,sans-serif;color:#fff;margin-top:6px}
 #tip{margin-top:8px;background:var(--panel);padding:8px 12px;border-radius:6px;font-size:14px;display:none}
 #mapwrap{left:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));width:190px}
-#minimap{width:190px;height:190px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 6px 18px rgba(0,0,0,.45);background:#123;display:block}
+#minimap{width:190px;height:190px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 6px 18px rgba(0,0,0,.45);background:#123;display:block;pointer-events:auto;cursor:pointer}
+#nitrobar{display:none;width:150px;height:8px;margin:6px 0 0 auto;border-radius:4px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.4);overflow:hidden}
+#nitro{height:100%;width:100%;background:linear-gradient(90deg,#3ff5ff,#2a6bff)}
+#mapscreen{display:none;flex-direction:column;gap:10px}
+#bigmap{width:min(92vw,78vh,900px);height:min(92vw,78vh,900px);border-radius:10px;border:3px solid rgba(255,255,255,.85);box-shadow:0 10px 40px rgba(0,0,0,.6);cursor:crosshair;display:block}
+.maprow{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:center;font-size:14px;max-width:min(92vw,900px)}
+.maprow i{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid #000;margin-right:6px;vertical-align:-2px}
 #hpbar{margin:8px 10px 0;height:9px;border-radius:5px;background:rgba(0,0,0,.5);overflow:hidden;border:1px solid rgba(255,255,255,.4)}
 #hp{height:100%;width:100%;background:linear-gradient(90deg,#3ddc84,#7dffb0)}
 #botr{right:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));text-align:right}
@@ -79,7 +85,7 @@ html,body{height:100%;margin:0;background:#0d1020;color:var(--ink);font:16px/1.4
 <div class="hud" id="topr"><div id="cash">$0</div><div id="stars"></div><div id="weap">Fists</div></div>
 <div class="hud" id="feed"></div>
 <div class="hud" id="mapwrap"><canvas id="minimap" width="380" height="380"></canvas><div id="hpbar"><div id="hp"></div></div></div>
-<div class="hud" id="botr"><div id="zone"></div><div id="radio"></div><div id="speed"><span id="spv">0</span><small>km/h</small></div></div>
+<div class="hud" id="botr"><div id="zone"></div><div id="radio"></div><div id="speed"><span id="spv">0</span><small>km/h</small></div><div id="nitrobar"><div id="nitro"></div></div></div>
 <div class="hud" id="big"></div>
 <div class="hud" id="cross"></div>
 
@@ -106,7 +112,9 @@ html,body{height:100%;margin:0;background:#0d1020;color:var(--ink);font:16px/1.4
         <tr><td>Mouse</td><td>Look around (click the city to lock)</td></tr>
         <tr><td>Shift</td><td>Sprint</td></tr>
         <tr><td>Space</td><td>Jump, or handbrake in a car</td></tr>
+        <tr><td>Shift or N</td><td>Nitro boost in a car</td></tr>
         <tr><td>F</td><td>Get in or out of a car</td></tr>
+        <tr><td>M</td><td>City map (click it to set a waypoint)</td></tr>
         <tr><td>Click</td><td>Punch or shoot</td></tr>
         <tr><td>Q</td><td>Switch fists or pistol</td></tr>
         <tr><td>R</td><td>Change radio station</td></tr>
@@ -123,15 +131,27 @@ html,body{height:100%;margin:0;background:#0d1020;color:var(--ink);font:16px/1.4
       <h1 class="logo">Paused</h1>
       <p class="sub" id="pstats"></p>
       <button class="btn" id="resumeBtn">Resume</button><button class="btn alt" id="muteBtn">Sound on</button>
+      <div style="margin-top:12px"><button class="btn alt" id="mapBtn" style="margin-left:0">City map</button><button class="btn alt" id="gfxBtn">Graphics: high</button></div>
     </div>
     <div class="keys">
       <h4>How it works</h4>
       <table>
         <tr><td>Jobs</td><td>Walk or drive into a yellow ring to start a job. Courier runs, street races, car repos and cash grabs all pay out.</td></tr>
         <tr><td>Heat</td><td>Crimes raise your stars. Stay out of police sight to cool down, or pay $250 at a Fresh Coat garage (pink ring) to clear it.</td></tr>
-        <tr><td>Health</td><td>If you go down you wake up at the clinic and lose some cash.</td></tr>
+        <tr><td>Stunts</td><td>Hit the orange ramps on the beach. Big air pays a stunt bonus.</td></tr>
+        <tr><td>Wrecks</td><td>A wrecked car catches fire and explodes a few seconds later. Get clear.</td></tr>
+        <tr><td>Health</td><td>If you go down you wake up at the clinic and lose some cash. Progress saves in this browser.</td></tr>
       </table>
     </div>
+  </div>
+</div>
+
+<div class="screen" id="mapscreen">
+  <canvas id="bigmap" width="900" height="900"></canvas>
+  <div class="maprow">
+    <span><i style="background:#ffd27a"></i>Jobs</span><span><i style="background:#ff6fb5;border-radius:2px"></i>Fresh Coat</span><span><i style="background:#fff;border-radius:2px"></i>Clinic</span>
+    <span><i style="background:#2ecc71"></i>Cash</span><span><i style="background:#ff9f43;border-radius:2px"></i>Ramps</span><span><i style="background:#c08bff"></i>Waypoint</span>
+    <span>Click the map to set or clear a waypoint. Click outside it, or press M or Esc, to close.</span>
   </div>
 </div>
 
@@ -141,6 +161,8 @@ html,body{height:100%;margin:0;background:#0d1020;color:var(--ink);font:16px/1.4
 <script src="js/entities.js"></script>
 <script src="js/hud.js"></script>
 <script src="js/systems.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/extras.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

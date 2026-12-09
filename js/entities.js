@@ -63,7 +63,7 @@ window.KB = window.KB || {};
     if (type !== 'van') { const roof = box(Wd * 0.8, 0.06, L * (type === 'sport' ? 0.36 : 0.44), paint); roof.position.set(0, 1.47 * low, -L * 0.06); g.add(roof); }
     const fb = box(Wd * 1.02, 0.22, 0.2, dark); fb.position.set(0, 0.42, L / 2); g.add(fb);
     const rb = fb.clone(); rb.position.z = -L / 2; g.add(rb);
-    const head = mat(0xfff6d5, true), tail = mat(0xff2d2d, true);
+    const head = mat(0xfff6d5, true), tail = new THREE.MeshBasicMaterial({ color: 0x8a1010 });
     [-1, 1].forEach(sd => {
       const hl = box(0.36, 0.14, 0.06, head); hl.position.set(sd * Wd * 0.33, 0.72 * low, L / 2 + 0.01); g.add(hl);
       const tl = box(0.36, 0.14, 0.06, tail); tl.position.set(sd * Wd * 0.33, 0.72 * low, -L / 2 - 0.01); g.add(tl);
@@ -73,7 +73,8 @@ window.KB = window.KB || {};
       const piv = new THREE.Group(); piv.position.set(sx * (Wd / 2 - 0.08), 0.38, sz * L * 0.32);
       const w = new THREE.Mesh(wGeo, dark); piv.add(w); const hub = box(0.32, 0.16, 0.16, chrome); hub.castShadow = false; w.add(hub); g.add(piv); wheels.push(piv);
     });
-    const ref = { group: g, wheels, paint, bar: null };
+    const ref = { group: g, wheels, paint, bar: null, tail };
+    g.traverse(o => { if (o.isMesh && o.geometry.parameters && o.geometry.parameters.width < 0.6) o.castShadow = false; }); // tiny parts skip the shadow pass
     if (type === 'police') {
       const band = box(Wd * 1.01, 0.3, L * 0.5, mat(0x1b2a4a)); band.position.set(0, 0.55, 0); g.add(band);
       const red = new THREE.MeshBasicMaterial({ color: 0xff2033 }), blue = new THREE.MeshBasicMaterial({ color: 0x2a6bff });
@@ -92,36 +93,59 @@ window.KB = window.KB || {};
       this.x = 0; this.z = 0; this.y = 0; this.h = 0; this.vx = 0; this.vz = 0; this.steer = 0; this.vf = 0;
       this.health = 100; this.driver = null; this.ai = null; this.wreck = false; this.spin = 0; this.stuck = 0; this.rev = 0;
       this.siren = type === 'police'; this.rpm = 0; this.lastImpact = 0;
+      this.vy = 0; this.air = false; this.airT = 0; this.climb = 0; this.gy = undefined; this.pitch = 0; this.landed = null;
+      this.nitro = 1; this.boosting = false; this.slip = 0; this.braking = false; this.burn = 0; this.exploded = false;
+      this.mesh.rotation.order = 'YXZ';
     }
     place(x, z, h) { this.x = x; this.z = z; this.h = h; this.vx = this.vz = 0; this.sync(0); }
     get radius() { return this.spec.W * 0.55 + 0.1; }
-    drive(dt, thr, st, hb) {
+    drive(dt, thr, st, hb, boost) {
       const s = this.spec;
-      if (this.wreck) { thr = 0; st = 0; hb = true; }
+      if (this.wreck) { thr = 0; st = 0; hb = true; boost = false; }
       let fx = Math.sin(this.h), fz = Math.cos(this.h), rx = -fz, rz = fx;
       let vf = this.vx * fx + this.vz * fz, vr = this.vx * rx + this.vz * rz;
-      if (thr > 0) vf += s.acc * thr * dt * (vf < 0 ? 2.2 : 1);
-      else if (thr < 0) vf += vf > 1 ? thr * 26 * dt : thr * s.acc * 0.7 * dt;
-      vf = clamp(vf, -13, s.max);
+      this.boosting = !!(boost && thr > 0 && this.nitro > 0 && !this.air);
+      if (this.boosting) this.nitro = Math.max(0, this.nitro - dt / 3); else this.nitro = Math.min(1, this.nitro + dt / 14);
+      const acc = s.acc * (this.boosting ? 2.1 : 1), top = s.max + (this.boosting ? 16 : 0);
+      if (!this.air) {
+        if (thr > 0) vf += acc * thr * dt * (vf < 0 ? 2.2 : 1);
+        else if (thr < 0) vf += vf > 1 ? thr * 26 * dt : thr * s.acc * 0.7 * dt;
+        if (vf > top) vf += (top - vf) * Math.min(1, dt * 2); // ease back down after a boost
+        vf = clamp(vf, -13, s.max + 16);
+        if (!thr) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 2.5 * dt);
+        if (hb) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 9 * dt);
+        vr *= Math.exp(-(hb ? 1.3 : s.grip) * dt);
+      }
       vf -= vf * 0.1 * dt;
-      if (!thr) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 2.5 * dt);
-      if (hb) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 9 * dt);
-      vr *= Math.exp(-(hb ? 1.3 : s.grip) * dt);
+      this.slip = Math.abs(vr) + (hb && Math.abs(vf) > 6 ? 4 : 0) + (thr > 0.9 && vf < 7 && vf > 0 && s.acc > 12 ? 3 : 0);
+      this.braking = (thr < 0 && vf > 1) || !!hb;
       this.steer += (st - this.steer) * Math.min(1, dt * 7);
       const sf = clamp(vf / 5, -1, 1), hi = 1 / (1 + Math.abs(vf) / 28);
-      this.h += this.steer * s.steer * sf * (0.5 + 0.5 * hi) * (hb ? 1.4 : 1) * dt;
+      this.h += this.steer * s.steer * sf * (0.5 + 0.5 * hi) * (hb ? 1.4 : 1) * (this.air ? 0.15 : 1) * dt;
       fx = Math.sin(this.h); fz = Math.cos(this.h); rx = -fz; rz = fx;
       this.vx = fx * vf + rx * vr; this.vz = fz * vf + rz * vr;
       this.x += this.vx * dt; this.z += this.vz * dt;
       this.vf = vf; this.rpm = Math.min(1, Math.abs(vf) / s.max);
       this.collideWorld(fx, fz);
-      this.y += (W().groundY(this.x, this.z) - this.y) * Math.min(1, dt * 10);
+      // vertical motion: follow the ground, launch off ramp edges, land with gravity
+      const gy = W().groundY(this.x, this.z);
+      if (this.air) {
+        this.vy -= 22 * dt; this.y += this.vy * dt; this.airT += dt;
+        if (this.y <= gy) { const imp = -this.vy; this.landed = { airT: this.airT, impact: imp }; this.y = gy; this.vy = 0; this.air = false; if (imp > 18) this.damage((imp - 18) * 3); }
+      } else {
+        const prev = this.gy === undefined ? gy : this.gy, dg = gy - prev;
+        if (dg < -0.6 && this.climb > 1) { this.air = true; this.airT = 0; this.vy = this.climb; this.y = prev; }
+        else { this.climb = clamp(dg / Math.max(dt, 1e-3), -5, 14); this.y = gy; }
+      }
+      this.gy = gy;
+      const tgtPitch = this.air ? Math.atan2(this.vy, Math.max(4, Math.abs(vf))) * 0.8 : (Math.abs(this.climb) < 13 ? Math.atan2(this.climb, Math.max(4, Math.abs(vf))) : 0);
+      this.pitch += (clamp(tgtPitch, -0.6, 0.6) - this.pitch) * Math.min(1, dt * 8);
       this.spin += vf * dt / 0.38;
     }
     collideWorld(fx, fz) {
       const off = this.spec.L * 0.3, r = this.radius; let nx = 0, nz = 0, hit = false;
       for (let it = 0; it < 2; it++) for (const sgn of [1, -1]) {
-        const p = { x: this.x + fx * off * sgn, z: this.z + fz * off * sgn }, ox = p.x, oz = p.z, res = W().resolveCircle(p, r);
+        const p = { x: this.x + fx * off * sgn, z: this.z + fz * off * sgn }, ox = p.x, oz = p.z, res = W().resolveCircle(p, r, this.y);
         if (res.hit) { this.x += p.x - ox; this.z += p.z - oz; nx = res.nx; nz = res.nz; hit = true; }
       }
       this.lastImpact = 0;
@@ -135,11 +159,13 @@ window.KB = window.KB || {};
     }
     damage(a) {
       if (this.wreck) return; this.health -= a;
-      if (this.health <= 0) { this.health = 0; this.wreck = true; this.ref.paint.color.setHex(0x2b2b2b); this.siren = false; }
+      if (this.health <= 0) { this.health = 0; this.wreck = true; this.burn = 4.5; this.ref.paint.color.setHex(0x2b2b2b); this.siren = false; }
     }
     sync(t) {
       const m = this.mesh; m.position.set(this.x, this.y, this.z); m.rotation.y = this.h;
       const lean = clamp(this.steer * this.vf * 0.004, -0.06, 0.06); m.rotation.z = lean;
+      m.rotation.x = -this.pitch * (this.vf < -0.5 ? -1 : 1);
+      this.ref.tail.color.setHex(this.braking ? 0xff3b3b : 0x8a1010);
       this.ref.wheels.forEach((w, i) => { w.children[0].rotation.x = this.spin; if (i < 2) w.rotation.y = this.steer * 0.45; });
       if (this.ref.bar) { const on = this.siren && Math.floor(t * 6) % 2 === 0; this.ref.bar.red.color.setHex(this.siren ? (on ? 0xff2033 : 0x400008) : 0x661018); this.ref.bar.blue.color.setHex(this.siren ? (on ? 0x0a1840 : 0x2a6bff) : 0x102a66); }
     }

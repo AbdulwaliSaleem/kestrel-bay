@@ -7,6 +7,7 @@ window.KB = window.KB || {};
   const W = KB.world, E = KB.ent, S = KB.sys, H = KB.hud, A = KB.audio, I = KB.input;
   const clamp = E.clamp, wrapA = E.wrapA, dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   const coarse = window.matchMedia && matchMedia('(pointer:coarse)').matches;
+  const tFire = document.getElementById('tFire'), tJump = document.getElementById('tJump');
   let renderer, scene, camera, G, last = 0;
   const tmpV = new THREE.Vector3();
 
@@ -19,7 +20,6 @@ window.KB = window.KB || {};
     const canvas = document.getElementById('game');
     try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
     catch (e) { msg.textContent = 'Your browser could not start WebGL, which this game needs.'; return false; }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(innerWidth, innerHeight, false);
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     scene = new THREE.Scene();
@@ -27,17 +27,24 @@ window.KB = window.KB || {};
     W.build(scene, renderer);
     window.addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
+    const local = KB.extras.load(), num = (a, b, d) => typeof a === 'number' && isFinite(a) ? a : typeof b === 'number' && isFinite(b) ? b : d;
+    const st0 = saved.stats || local.stats || {};
     const start = W.curbSpot(6, 3, 1, 0.45);
     const pc = E.makeChar({ shirt: 0x19c3b1, pants: 0x2d3436, hair: 0x1b1b1b, skin: 0xc68642 });
     scene.add(pc.root);
     G = KB.G = {
-      scene, camera, state: 'title', time: 0, tod: typeof saved.tod === 'number' ? saved.tod : 0.34, cash: typeof saved.cash === 'number' ? saved.cash : 500, jobsDone: saved.jobsDone || 0,
-      player: { x: start.x, z: start.z, y: 0.25, vy: 0, h: Math.PI / 2, c: pc, car: null, health: 100, armed: false, ammo: 60, phase: 0, punchT: 0, fireT: 0, onGround: true, hurtCd: 0 },
+      scene, camera, state: 'title', time: 0, tod: num(saved.tod, local.tod, 0.34) % 1, cash: Math.max(0, num(saved.cash, local.cash, 500)), jobsDone: num(saved.jobsDone, local.jobsDone, 0),
+      player: { x: start.x, z: start.z, y: 0.25, vy: 0, h: Math.PI / 2, c: pc, car: null, health: 100, armed: false, ammo: Math.min(200, Math.max(0, num(saved.ammo, local.ammo, 60))), phase: 0, punchT: 0, fireT: 0, onGround: true, hurtCd: 0 },
       vehicles: [], police: [], peds: [], cops: [], jobs: [], pickups: [], fx: [],
       wanted: { level: 0, pts: 0, cool: 0, seen: false }, mission: null,
       cam: { yaw: Math.PI / 2, pitch: 0.25, dist: 5.5 }, bustT: 0, deadT: 0, zone: '', zoneT: 0, shake: 0, crimeCd: 0,
-      firstJobSpot: W.curbSpot(6, 2, 1, 0.5)
+      firstJobSpot: W.curbSpot(6, 2, 1, 0.5), waypoint: null, route: null, routeT: 0, saveT: 10, night: false,
+      stats: { stunts: num(st0.stunts, 0, 0), bestAir: num(st0.bestAir, 0, 0), helis: num(st0.helis, 0, 0) },
+      gfx: (saved.gfx || local.gfx) === 'low' || (!(saved.gfx || local.gfx) && coarse) ? 'low' : 'high'
     };
+    applyGfx();
+    KB.fx.init(scene); KB.extras.init(G);
+    G.headlight = new THREE.SpotLight(0xfff2c8, 0, 60, 0.5, 0.5); scene.add(G.headlight, G.headlight.target);
     G.playerPos = () => G.player.car ? { x: G.player.car.x, z: G.player.car.z } : { x: G.player.x, z: G.player.z };
     G.hurt = n => {
       if (G.state !== 'play') return;
@@ -54,8 +61,16 @@ window.KB = window.KB || {};
     for (let i = 0; i < 16; i++) S.spawnTraffic(G, true);
     for (let i = 0; i < 22; i++) S.spawnPed(G, true);
     S.initPickups(G); S.placeJobs(G);
-    try { window.claude && window.claude.hot && window.claude.hot.snapshot && window.claude.hot.snapshot(() => ({ cash: G.cash, jobsDone: G.jobsDone, tod: G.tod })); } catch (e) { /* optional */ }
+    try { window.claude && window.claude.hot && window.claude.hot.snapshot && window.claude.hot.snapshot(() => ({ cash: G.cash, jobsDone: G.jobsDone, tod: G.tod, ammo: G.player.ammo, stats: G.stats, gfx: G.gfx })); } catch (e) { /* optional */ }
     return true;
+  }
+  // graphics quality: low drops shadows and renders at 1x for weaker devices
+  function applyGfx() {
+    const hi = G.gfx === 'high';
+    renderer.setPixelRatio(hi ? Math.min(window.devicePixelRatio || 1, 1.75) : 1);
+    renderer.setSize(innerWidth, innerHeight, false);
+    W.sun.castShadow = hi;
+    const b = document.getElementById('gfxBtn'); if (b) b.textContent = 'Graphics: ' + (hi ? 'high' : 'low');
   }
 
   // ---------- death / arrest ----------
@@ -75,6 +90,8 @@ window.KB = window.KB || {};
     S.setWanted(G, 0); G.bustT = 0;
     for (const o of G.cops) G.scene.remove(o.c.root); G.cops.length = 0;
     for (const v of G.police.slice()) S.removeVehicle(G, v);
+    for (let i = 0; i < 10; i++) S.spawnTraffic(G, true); // fill the streets around the new spot right away
+    for (let i = 0; i < 14; i++) S.spawnPed(G, true);
     G.state = 'play'; G.cam.yaw = 0; G.cam.pitch = 0.25; H.tip(G.downKind === 'wasted' ? 'Back on your feet outside the clinic.' : 'Released from the precinct.', 4);
   }
 
@@ -153,13 +170,16 @@ window.KB = window.KB || {};
     G.peds.forEach(q => { if (q.state !== 'down') test(q, q.y + 1, 0.6, 'ped'); });
     G.cops.forEach(q => { if (q.state !== 'down') test(q, q.y + 1, 0.6, 'cop'); });
     G.vehicles.forEach(v => { if (v !== p.car) test(v, v.y + 0.9, 1.5, 'car'); });
+    const heli = KB.extras.heli; if (heli) test(heli, heli.y, 2.6, 'heli');
     const end = o.clone().addScaledVector(d, bestT), rx = -Math.cos(p.h), rz = Math.sin(p.h);
-    S.tracer(G, new THREE.Vector3(p.x + rx * 0.38 + Math.sin(p.h) * 0.5, p.y + 1.35, p.z + rz * 0.38 + Math.cos(p.h) * 0.5), end);
+    const gun = new THREE.Vector3(p.x + rx * 0.38 + Math.sin(p.h) * 0.5, p.y + 1.35, p.z + rz * 0.38 + Math.cos(p.h) * 0.5);
+    S.tracer(G, gun, end); KB.fx.muzzle(gun.x, gun.y, gun.z);
     if (hit) {
       if (hit.kind === 'ped') { hit.obj.knock(d.x, d.z); S.crime(G, 3, p.x, p.z, false); }
       else if (hit.kind === 'cop') { hit.obj.state = 'down'; hit.obj.t = 7; S.crime(G, 10, p.x, p.z, true); }
-      else { hit.obj.damage(14); if (G.police.includes(hit.obj)) S.crime(G, 4, p.x, p.z, true); }
-    }
+      else if (hit.kind === 'heli') KB.extras.hitHeli(G, 8);
+      else { hit.obj.damage(14); KB.fx.sparks(end.x, end.y, end.z, 5); if (G.police.includes(hit.obj)) S.crime(G, 4, p.x, p.z, true); }
+    } else if (bestT < 120) KB.fx.sparks(end.x, end.y, end.z, 3);
     G.peds.forEach(q => { if (q.state !== 'down' && dist(q, p) < 40) q.scare(p.x, p.z, 7); });
     S.crime(G, 1, p.x, p.z, false);
   }
@@ -175,10 +195,13 @@ window.KB = window.KB || {};
     }
     if (p.car) {
       const v = p.car;
-      v.drive(dt, inp.my, -inp.mx, inp.jump);
+      const boost = inp.sprint || inp.nitro || (coarse && inp.fire), wasBoost = v.boosting;
+      v.drive(dt, inp.my, -inp.mx, inp.jump, boost);
+      if (v.boosting && !wasBoost) A.fx.nitro();
       p.x = v.x; p.z = v.z; p.h = v.h; p.y = v.y;
-      if (v.lastImpact > 4) { A.fx.crash(v.lastImpact / 20); G.shake = Math.min(0.5, v.lastImpact / 30); }
-      if (v.wreck) { leaveCar(true); G.hurt(20); H.feed('Your ride is wrecked'); }
+      if (v.lastImpact > 4) { A.fx.crash(v.lastImpact / 20); G.shake = Math.min(0.5, v.lastImpact / 30); if (v.lastImpact > 9) KB.fx.sparks(v.x + Math.sin(v.h) * 2, v.y + 0.6, v.z + Math.cos(v.h) * 2, 10); }
+      if (v.landed) KB.extras.landing(G, v);
+      if (v.wreck) { leaveCar(true); G.hurt(5); H.big('On fire', 'Get clear before it blows!', 2.5, '#ff9f43'); }
       p.c.gun.visible = false;
       return;
     }
@@ -192,7 +215,7 @@ window.KB = window.KB || {};
     p.vy -= 24 * dt; p.y += p.vy * dt;
     const gy = W.groundY(p.x, p.z);
     if (p.y <= gy) { p.y = gy; p.vy = 0; p.onGround = true; }
-    W.resolveCircle(p, 0.4); pushOutOfCars(p);
+    W.resolveCircle(p, 0.4, p.y); pushOutOfCars(p);
     if (inp.fire) { if (p.armed) { if (p.fireT <= 0) { if (p.ammo > 0) shoot(); else { p.armed = false; H.tip('Out of ammo.', 2); } } } else if (p.punchT <= 0) punch(); }
     p.phase += dt * (sp > 5 ? 11 : 8);
     const c = p.c; c.root.position.set(p.x, p.y, p.z); c.root.rotation.y = p.h; c.gun.visible = p.armed;
@@ -231,7 +254,9 @@ window.KB = window.KB || {};
   // ---------- camera ----------
   function updateCamera(dt, inp) {
     const cam = G.cam, p = G.player, v = p.car;
-    cam.yaw -= inp.lookDX * 0.0026; cam.pitch = clamp(cam.pitch + inp.lookDY * 0.0022, -0.2, 1.1);
+    // with the pistol out you can aim high (at the helicopter); otherwise keep the view near the horizon
+    const minPitch = p.armed && !v ? -1.0 : -0.35, tp = clamp(cam.pitch + inp.lookDY * 0.0022, -1.0, 1.1);
+    cam.yaw -= inp.lookDX * 0.0026; cam.pitch = tp < minPitch ? tp + (minPitch - tp) * Math.min(1, dt * 6) : tp;
     let tx, ty, tz, want, fov = 65;
     if (v) {
       tx = v.x; ty = v.y + 1.6; tz = v.z; want = 8.5 + Math.abs(v.vf) * 0.05;
@@ -241,6 +266,7 @@ window.KB = window.KB || {};
       fov = 65 + Math.min(16, Math.abs(v.vf) * 0.32);
     } else { tx = p.x; ty = p.y + 1.65; tz = p.z; want = p.armed ? 4.2 : 5.5; }
     if (G.state === 'dead') { want = 9; cam.yaw += dt * 0.3; cam.pitch += (0.7 - cam.pitch) * dt; }
+    const tall = Math.max(0, 1 - camera.aspect); fov += tall * 34; want *= 1 + tall * 0.4; // phones held upright: see more around you
     camera.fov += (fov - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix();
     const cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = -Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
     const sh = p.armed && !v ? 0.7 : 0, rx = -Math.cos(cam.yaw) * sh, rz = Math.sin(cam.yaw) * sh;
@@ -265,6 +291,7 @@ window.KB = window.KB || {};
     const playing = G.state === 'play';
     const inp = playing ? I.state() : (G.state === 'dead' ? (I.state(), NO_INPUT) : NO_INPUT);
     if (playing && inp.pause) { pause(true); return; }
+    if (playing && inp.map) { showMap(true); return; }
     if (playing && inp.radio) { const n = A.next(); if (G.player.car) H.radio(n); else H.radio('Radio: ' + n); }
     if (G.state !== 'title') { updatePlayer(dt, playing ? inp : NO_INPUT); updateCamera(dt, inp); }
     else { G.player.c.root.position.set(G.player.x, G.player.y, G.player.z); G.player.c.root.rotation.y = G.player.h; titleCamera(dt); }
@@ -281,33 +308,70 @@ window.KB = window.KB || {};
     impacts(dt);
     if (playing) { S.updateWanted(G, dt); S.updateMission(G, dt); S.updatePickups(G, dt); }
     S.populate(G, dt); S.updateFx(G, dt);
+    KB.extras.vehicleFx(G, dt);
+    if (G.state !== 'title') KB.extras.updateHeli(G, dt);
     if (G.state === 'dead') { G.deadT -= dt; if (G.deadT <= 0) respawn(); }
-    const focus = G.playerPos(), night = W.setTime(G.tod, focus); W.update(G.time);
+    const focus = G.playerPos(), night = W.setTime(G.tod, focus); G.night = night; W.update(G.time, camera.position);
     for (const v of G.vehicles) v.sync(G.time);
+    KB.fx.update(dt, camera, renderer);
+    // GPS: route to the job target, or to the waypoint set on the city map
+    G.routeT -= dt;
+    if (G.routeT <= 0) {
+      G.routeT = 0.4;
+      if (G.waypoint && dist(G.waypoint, focus) < 14) { G.waypoint = null; H.feed('Waypoint reached'); }
+      const tgt = G.mission && G.mission.target ? G.mission.target : G.waypoint;
+      G.route = tgt && G.state === 'play' ? W.route(focus.x, focus.z, tgt.x, tgt.z) : null;
+      G.routeColor = G.mission && G.mission.target ? '#ffd27a' : '#c08bff';
+    }
+    if (playing && (G.saveT -= dt) <= 0) { G.saveT = 10; KB.extras.save(G); }
     // HUD
     const p = G.player;
     H.cash(G.cash, dt); H.stars(G.wanted.level, G.wanted.level > 0 && !G.wanted.seen); H.health(p.health);
     H.weapon(p.car ? (p.car.type === 'police' ? 'Police cruiser' : 'Driving') : p.armed ? 'Pistol  ' + p.ammo : 'Fists');
-    H.speed(pc ? Math.abs(pc.vf) * 3.6 : null); H.cross(playing && p.armed && !pc);
+    H.speed(pc ? Math.abs(pc.vf) * 3.6 : null); H.nitro(pc ? pc.nitro : null); H.cross(playing && p.armed && !pc);
+    if (coarse) { // touch buttons change meaning in a car
+      const fl = pc ? 'Nitro' : p.armed ? 'Fire' : 'Punch', jl = pc ? 'Brake' : 'Jump';
+      if (tFire.textContent !== fl) tFire.textContent = fl;
+      if (tJump.textContent !== jl) tJump.textContent = jl;
+    }
     let nearCop = 999; for (const v of G.police) if (v.siren) nearCop = Math.min(nearCop, dist(v, focus));
-    A.update(dt, { inCar: !!pc && G.state !== 'title', rpm: pc ? pc.rpm : 0, sirenDist: nearCop, horn: playing && !!pc && inp.horn });
+    const hl = KB.extras.heli;
+    A.update(dt, { inCar: !!pc && G.state !== 'title', rpm: pc ? pc.rpm : 0, sirenDist: nearCop, horn: playing && !!pc && inp.horn, slip: pc && !pc.air ? pc.slip : 0, heliDist: hl ? Math.hypot(hl.x - focus.x, hl.y - 2, hl.z - focus.z) : 999 });
     if (playing && pc && inp.horn) G.peds.forEach(o => { if (o.state === 'walk' && dist(o, pc) < 12) o.scare(pc.x, pc.z, 2); });
     G.zoneT -= dt;
     if (G.zoneT <= 0 && G.state !== 'title') { G.zoneT = 0.5; const z = W.districtAt(focus.x, focus.z); if (z !== G.zone) { G.zone = z; H.zone(z); } }
-    H.map({ x: focus.x, z: focus.z, yaw: G.cam.yaw, heading: pc ? pc.h : p.h, inCar: !!pc, blips: S.blips(G) });
+    H.map({ x: focus.x, z: focus.z, yaw: G.cam.yaw, heading: pc ? pc.h : p.h, inCar: !!pc, blips: S.blips(G), route: G.route, routeColor: G.routeColor });
     H.tick(dt);
-    if (night && pc && !G.headlight) { G.headlight = new THREE.SpotLight(0xfff2c8, 1.6, 60, 0.5, 0.5); scene.add(G.headlight, G.headlight.target); }
-    if (G.headlight) {
-      G.headlight.visible = !!(night && pc);
-      if (pc) { G.headlight.position.set(pc.x + Math.sin(pc.h) * 2, 1.2, pc.z + Math.cos(pc.h) * 2); G.headlight.target.position.set(pc.x + Math.sin(pc.h) * 20, 0, pc.z + Math.cos(pc.h) * 20); }
-    }
+    G.headlight.intensity = night && pc ? 1.6 : 0;
+    if (pc) { G.headlight.position.set(pc.x + Math.sin(pc.h) * 2, pc.y + 1.2, pc.z + Math.cos(pc.h) * 2); G.headlight.target.position.set(pc.x + Math.sin(pc.h) * 20, 0, pc.z + Math.cos(pc.h) * 20); }
   }
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000 || 0.016)); last = now;
-    if (G.state !== 'paused') { try { step(dt); } catch (e) { console.error(e); } }
+    if (G.state !== 'paused' && G.state !== 'map') { try { step(dt); } catch (e) { console.error(e); } }
     renderer.render(scene, camera);
   }
+
+  // ---------- city map ----------
+  const mapState = () => { const f = G.playerPos(); return { x: f.x, z: f.z, heading: G.player.car ? G.player.car.h : G.player.h, blips: S.blips(G), route: G.route, routeColor: G.routeColor, waypoint: G.waypoint }; };
+  function showMap(on) {
+    if (on) { G.state = 'map'; I.unlock(); H.showMap(true); H.bigMap(mapState()); }
+    else { H.showMap(false); G.state = 'play'; I.reset(); last = performance.now(); }
+  }
+  document.getElementById('bigmap').addEventListener('click', e => {
+    e.stopPropagation();
+    const pt = H.mapPoint(e);
+    if (G.waypoint && dist(G.waypoint, pt) < 20) { G.waypoint = null; H.feed('Waypoint cleared'); }
+    else { G.waypoint = pt; H.feed('Waypoint set'); }
+    const f = G.playerPos(), tgt = G.mission && G.mission.target ? G.mission.target : G.waypoint;
+    G.route = tgt ? W.route(f.x, f.z, tgt.x, tgt.z) : null; G.routeColor = G.mission && G.mission.target ? '#ffd27a' : '#c08bff';
+    H.bigMap(mapState());
+  });
+  document.getElementById('mapscreen').addEventListener('click', () => { if (G.state === 'map') showMap(false); });
+  window.addEventListener('keydown', e => {
+    if (G.state === 'map' && (e.code === 'KeyM' || e.code === 'Escape')) showMap(false);
+    else if (G.state === 'paused' && (e.code === 'KeyP' || e.code === 'Escape')) pause(false);
+  });
 
   // ---------- screens ----------
   const title = document.getElementById('title'), pauseEl = document.getElementById('pause');
@@ -315,9 +379,13 @@ window.KB = window.KB || {};
     if (on) {
       G.state = 'paused'; I.unlock(); A.suspend(); pauseEl.style.display = 'flex';
       const hh = Math.floor(G.tod * 24), mm = Math.floor((G.tod * 24 - hh) * 60);
-      document.getElementById('pstats').textContent = 'Cash $' + Math.round(G.cash).toLocaleString('en-US') + '  Ã‚Â·  Jobs done ' + G.jobsDone + '  Ã‚Â·  Clock ' + String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
-    } else { pauseEl.style.display = 'none'; G.state = 'play'; I.reset(); A.resume(); }
+      const dot = '  ·  ', s = G.stats;
+      document.getElementById('pstats').textContent = 'Cash $' + Math.round(G.cash).toLocaleString('en-US') + dot + 'Jobs done ' + G.jobsDone + dot + 'Stunts ' + s.stunts + (s.bestAir ? ' (best ' + s.bestAir.toFixed(1) + 's)' : '') + dot + 'Clock ' + String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+      KB.extras.save(G);
+    } else { pauseEl.style.display = 'none'; G.state = 'play'; I.reset(); A.resume(); last = performance.now(); }
   }
+  document.getElementById('mapBtn').addEventListener('click', () => { pauseEl.style.display = 'none'; A.resume(); showMap(true); });
+  document.getElementById('gfxBtn').addEventListener('click', () => { G.gfx = G.gfx === 'high' ? 'low' : 'high'; applyGfx(); KB.extras.save(G); });
   document.getElementById('resumeBtn').addEventListener('click', () => pause(false));
   const muteBtn = document.getElementById('muteBtn');
   muteBtn.addEventListener('click', () => { const m = !A.isMuted(); A.setMuted(m); muteBtn.textContent = m ? 'Sound off' : 'Sound on'; });
@@ -333,6 +401,8 @@ window.KB = window.KB || {};
     msg.textContent = 'City ready. Turn your sound on for the radio.';
     startBtn.disabled = false; startBtn.textContent = 'Start';
     requestAnimationFrame(frame);
+    // automated tests only (?test in the URL): advance the game by hand, even in a hidden tab
+    if (/[?&]test\b/.test(location.search)) KB.step = (n, dt, quiet) => { for (let i = 0; i < (n || 1); i++) { if (G.state !== 'paused' && G.state !== 'map') step(dt || 1 / 60); } if (!quiet) renderer.render(scene, camera); };
   }
   try {
     const hot = window.claude && window.claude.hot;

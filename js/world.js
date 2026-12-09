@@ -65,10 +65,19 @@ window.KB = window.KB || {};
     for (let i = 1; i < n; i++) { const t = i / n; if (insideBuilding(ax + (bx - ax) * t, az + (bz - az) * t)) return true; }
     return false;
   }
+  // stunt ramps: height rises along the ramp's heading, then drops off the top edge
+  const ramps = [];
+  function rampHeight(x, z) {
+    for (const r of ramps) {
+      const dx = x - r.x, dz = z - r.z, s = Math.sin(r.ang), c = Math.cos(r.ang), along = dx * s + dz * c, lat = dx * c - dz * s;
+      if (Math.abs(lat) < r.wid / 2 && along > -r.len / 2 && along < r.len / 2) return r.h * (along + r.len / 2) / r.len;
+    }
+    return 0;
+  }
   // sidewalk top is raised slightly
   function groundY(x, z) {
     const lx = x - O, lz = z - O;
-    if (lx < 0 || lz < 0 || lx > N * P || lz > N * P) return 0;
+    if (lx < 0 || lz < 0 || lx > N * P || lz > N * P) return x > O + N * P ? rampHeight(x, z) : 0;
     const fx = lx % P, fz = lz % P;
     return (fx > HALF && fx < P - HALF && fz > HALF && fz < P - HALF) ? 0.25 : 0;
   }
@@ -209,7 +218,6 @@ window.KB = window.KB || {};
       mats[k] = new THREE.MeshLambertMaterial({ map: f.map, emissiveMap: f.emap, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true });
     }
     W.winMats = Object.values(mats);
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x8d8a86 });
     const TILE = { tower: [24, 28], hotel: [24, 28], house: [12, 12], ware: [24, 28] };
     const PAL = {
       tower: [0xdfe6ee, 0xc9d3de, 0xe8e2d6, 0xb8c7d6, 0xf0f0f0],
@@ -218,27 +226,30 @@ window.KB = window.KB || {};
       ware: [0xb7b0a3, 0xa9b4bd, 0xc9a98b, 0x9ea89a],
       mixed: [0xf3d7b5, 0xd7e3c8, 0xf6c7b8, 0xe9e2d0]
     };
-    const col = new THREE.Color();
-    function building(x, z, w, d, h, kind, pal) {
-      const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0);
-      const [tw, th] = TILE[kind], u = g.attributes.uv;
+    // every building of a facade kind is merged into one mesh: 4 draw calls for the whole skyline
+    const col = new THREE.Color(), roofCol = new THREE.Color(0x8d8a86), acc = {}, signSpots = [];
+    function pushBox(kind, w, h, d, x, y, z, tint, solid) {
+      const g = new THREE.BoxGeometry(w, h, d), [tw, th] = TILE[kind], u = g.attributes.uv;
       for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
-        const idx = f * 4 + k, su = f < 2 ? d / tw : f < 4 ? 0 : w / tw, sv = f < 2 || f > 3 ? h / th : 0;
-        u.setXY(idx, u.getX(idx) * su, u.getY(idx) * sv);
+        const idx = f * 4 + k, side = !solid && (f < 2 || f > 3);
+        u.setXY(idx, side ? u.getX(idx) * (f < 2 ? d : w) / tw : 0, side ? u.getY(idx) * h / th : 0);
       }
-      col.setHex(pick(PAL[pal || kind]));
-      const c = []; for (let k = 0; k < g.attributes.position.count; k++) c.push(col.r, col.g, col.b);
-      g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-      const mesh = new THREE.Mesh(g, [mats[kind], mats[kind], roofMat, roofMat, mats[kind], mats[kind]]);
-      mesh.position.set(x, 0.25, z); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
-      addCollider({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h: h + 0.25, tall: true });
-      if (h > 30 && rnd() < 0.7) { // roof crown
-        const cw = w * rr(0.3, 0.6), cd = d * rr(0.3, 0.6), chh = rr(3, 8);
-        const cr = new THREE.Mesh(new THREE.BoxGeometry(cw, chh, cd), roofMat); cr.position.set(x, h + 0.25 + chh / 2, z); cr.castShadow = true; scene.add(cr);
-      }
-      return mesh;
+      const ng = g.toNonIndexed(); ng.translate(x, y + h / 2, z);
+      const a = acc[kind] || (acc[kind] = { p: [], n: [], u: [], c: [] });
+      const pa = ng.attributes.position.array, na = ng.attributes.normal.array, ua = ng.attributes.uv.array;
+      for (let i = 0; i < pa.length; i++) { a.p.push(pa[i]); a.n.push(na[i]); }
+      for (let i = 0; i < ua.length; i++) a.u.push(ua[i]);
+      for (let v = 0; v < pa.length / 3; v++) { const f = Math.floor(v / 6), c = solid || f === 2 || f === 3 ? roofCol : tint; a.c.push(c.r, c.g, c.b); }
+      g.dispose(); ng.dispose();
     }
-    W.buildingAt = building;
+    function building(x, z, w, d, h, kind, pal, sign) {
+      col.setHex(pick(PAL[pal || kind]));
+      pushBox(kind, w, h, d, x, 0.25, z, col, false);
+      addCollider({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h: h + 0.25, tall: true });
+      if (h > 30 && rnd() < 0.7) pushBox(kind, w * rr(0.3, 0.6), rr(3, 8), d * rr(0.3, 0.6), x, h + 0.25, z, col, true); // roof crown
+      else if (kind !== 'house' && rnd() < 0.6) pushBox(kind, rr(2, 4), rr(1, 1.8), rr(2, 4), x + rr(-w / 4, w / 4), h + 0.25, z + rr(-d / 4, d / 4), col, true); // rooftop unit
+      if (sign) signSpots.push({ x: x + w / 2 + 0.06, y: h + 0.25 - 3.2, z, w: Math.min(d * 0.8, 11) });
+    }
 
     // palms: instanced trunks + crowns
     const palmSpots = [];
@@ -272,7 +283,7 @@ window.KB = window.KB || {};
         else if (t.kind === 'house') h = rr(5.5, 10);
         else if (t.kind === 'ware') h = rr(8, 13);
         else { kind = rnd() < 0.5 ? 'hotel' : 'house'; pal = 'mixed'; h = kind === 'house' ? rr(8, 14) : rr(12, 24); }
-        building(x, z, w, d, h, kind, pal);
+        building(x, z, w, d, h, kind, pal, t.kind === 'hotel' && a === split - 1);
       }
       // palms on corners of the sidewalk
       if (t.kind !== 'ware') {
@@ -281,6 +292,37 @@ window.KB = window.KB || {};
         if (t.kind === 'hotel' || rnd() < 0.5) { palm(cx + e, cz - e); palm(cx - e, cz + e); }
       }
     }
+    for (const k of Object.keys(acc)) {
+      const a = acc[k], g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(a.p, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(a.n, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(a.u, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(a.c, 3));
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, mats[k]); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+    }
+    // neon hotel signs facing the coastal boulevard
+    const NEON = ['CORAL', 'LAGOON', 'SUNDOWN', 'MARLIN', 'AZURE', 'PALMA', 'TIDES', 'DRIFT'], NCOL = ['#ff4fa3', '#3ff5ff', '#ffe066', '#9dff6a', '#ff8a3d', '#c08bff'];
+    W.neonMats = [];
+    signSpots.forEach((s, i) => {
+      const c = canvas(256, 64), g = c.getContext('2d'), hue = NCOL[i % NCOL.length];
+      g.font = 'bold 46px Impact, "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.shadowColor = hue; g.shadowBlur = 14; g.fillStyle = hue; g.fillText(NEON[i % NEON.length], 128, 34); g.shadowBlur = 0; g.fillStyle = '#fff'; g.globalAlpha = 0.55; g.fillText(NEON[i % NEON.length], 128, 34);
+      const m2 = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, color: 0x8a8a8a });
+      const sg = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.w / 4), m2); sg.position.set(s.x, s.y, s.z); sg.rotation.y = Math.PI / 2; scene.add(sg); W.neonMats.push(m2);
+    });
+    // stunt ramps on the sand strip beside the coastal boulevard
+    const rampMat = new THREE.MeshLambertMaterial({ color: 0xff9f43 }), propMat = new THREE.MeshLambertMaterial({ color: 0x6b4f3a });
+    [[O + N * P + 9.5, -150, 0], [O + N * P + 9.5, 40, Math.PI], [O + N * P + 9.5, 175, 0]].forEach(([x, z, ang]) => {
+      const len = 9, wid = 5, h = 2.4, tilt = Math.atan2(h, len), grp = new THREE.Group();
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.3, Math.hypot(len, h)), rampMat); plank.rotation.x = -tilt; plank.position.y = h / 2; plank.castShadow = plank.receiveShadow = true;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(wid, h, 0.4), propMat); back.position.set(0, h / 2, len / 2 - 0.2); back.castShadow = true;
+      grp.add(plank, back); grp.position.set(x, 0, z); grp.rotation.y = ang; scene.add(grp);
+      ramps.push({ x, z, ang, len, wid, h });
+      const zc = z + Math.cos(ang) * (len / 2 + 0.2); // low wall behind the top edge so cars can't climb it backwards
+      addCollider({ minX: x - wid / 2, maxX: x + wid / 2, minZ: zc - 0.25, maxZ: zc + 0.25, h: 1.2 });
+    });
+
     // beach palms and umbrellas
     for (let k = 0; k < 22; k++) palm(rr(O + N * P + 14, SHORE - 8), rr(O, O + N * P));
     const umbCols = [0xff5a5f, 0x19c3b1, 0xffd27a, 0xffffff];
@@ -323,8 +365,40 @@ window.KB = window.KB || {};
       garages: [W.curbSpot(6, 1, 3, 0.5), W.curbSpot(1, 6, 0, 0.5), W.curbSpot(7, 4, 3, 0.3)]
     };
     W.places.station = W.curbSpot(4, 6, 0, 0.5);
+
+    // gradient sky dome, stars and slow clouds (all follow the camera)
+    W.skyMat = new THREE.ShaderMaterial({
+      uniforms: { top: { value: new THREE.Color(0x3b8fdc) }, bottom: { value: new THREE.Color(0xbfe3f2) } },
+      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = max(vP.y, 0.0); gl_FragColor = vec4(mix(bottom, top, pow(h, 0.55)), 1.0); }',
+      side: THREE.BackSide, depthWrite: false
+    });
+    W.sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 24, 12), W.skyMat); W.sky.renderOrder = -2; W.sky.frustumCulled = false; scene.add(W.sky);
+    const sp = []; for (let k = 0; k < 700; k++) { const a = rr(0, 6.283), e = Math.asin(rr(0.08, 1)); sp.push(Math.cos(a) * Math.cos(e) * 900, Math.sin(e) * 900, Math.sin(a) * Math.cos(e) * 900); }
+    const sg2 = new THREE.BufferGeometry(); sg2.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    W.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    W.stars = new THREE.Points(sg2, W.starMat); W.stars.renderOrder = -1; W.stars.frustumCulled = false; scene.add(W.stars);
+    W.cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+    const puffs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), W.cloudMat, 90);
+    for (let k = 0, i = 0; k < 18; k++) {
+      const a = rr(0, 6.283), r = rr(120, 520), cx2 = Math.cos(a) * r, cz2 = Math.sin(a) * r, cy = rr(140, 190);
+      for (let j = 0; j < 5; j++, i++) { m.compose(new THREE.Vector3(cx2 + rr(-30, 30), cy + rr(-4, 4), cz2 + rr(-14, 14)), q.setFromAxisAngle(up, rr(0, 3)), new THREE.Vector3(rr(16, 34), rr(5, 9), rr(12, 22))); puffs.setMatrixAt(i, m); }
+    }
+    W.clouds = new THREE.Group(); W.clouds.add(puffs); scene.add(W.clouds);
+
     buildMinimap();
     return W;
+  };
+
+  // shortest road route (breadth-first over the intersection grid)
+  W.route = function (ax, az, bx, bz) {
+    const s = W.nearestNode(ax, az), t = W.nearestNode(bx, bz), prev = new Map([[s, null]]), q = [s];
+    while (q.length) { const n = q.shift(); if (n === t) break; for (const nb of W.neighbors(n)) if (!prev.has(nb)) { prev.set(nb, n); q.push(nb); } }
+    const path = []; for (let n = t; n; n = prev.get(n)) path.unshift(n);
+    const d = (p, x, z) => Math.hypot(p.x - x, p.z - z);
+    if (path.length > 1 && d(path[1], ax, az) < d(path[0], path[1].x, path[1].z)) path.shift();
+    if (path.length > 1 && d(path[path.length - 2], bx, bz) < d(path[path.length - 1], path[path.length - 2].x, path[path.length - 2].z)) path.pop();
+    return [{ x: ax, z: az }].concat(path, [{ x: bx, z: bz }]);
   };
 
   function buildMinimap() {
@@ -341,6 +415,8 @@ window.KB = window.KB || {};
     for (const c2 of colliders) if (c2.tall) g.fillRect(X(c2.minX), X(c2.minZ), (c2.maxX - c2.minX) * s, (c2.maxZ - c2.minZ) * s);
     g.fillStyle = '#d4d7de';
     for (let i = 0; i <= N; i++) { g.fillRect(X(O + i * P - HALF), X(O), RW * s, N * P * s); g.fillRect(X(O), X(O + i * P - HALF), N * P * s, RW * s); }
+    g.fillStyle = '#ff9f43';
+    for (const r of ramps) { g.save(); g.translate(X(r.x), X(r.z)); g.rotate(-r.ang); g.fillRect(-r.wid / 2 * s, -r.len / 2 * s, r.wid * s, r.len * s); g.restore(); }
     W.mapCanvas = c;
   }
 
@@ -361,9 +437,19 @@ window.KB = window.KB || {};
     for (const mt of W.winMats) mt.emissiveIntensity = night * 0.9;
     W.lampMat.color.setHex(night > 0.45 ? 0xffe3a3 : 0x777777);
     W.seaMat.color.setHex(night > 0.6 ? 0x0f3d5c : 0x1f8fb3);
+    W.skyMat.uniforms.bottom.value.copy(tmp);
+    W.skyMat.uniforms.top.value.copy(topNight).lerp(topDay, day).lerp(topDusk, dusk * 0.5);
+    W.starMat.opacity = Math.max(0, night - 0.35) * 1.4;
+    W.cloudMat.color.copy(cloudNight).lerp(cloudDay, day).lerp(skyDusk, dusk * 0.35);
+    for (const nm of W.neonMats) nm.color.setHex(night > 0.45 ? 0xffffff : 0x8a8a8a);
     return night > 0.55;
   };
-  W.attach = function (scene) { W.sceneRef = scene; };
-  W.update = function (time) { W.foam.position.x = SHORE + 1 + Math.sin(time * 0.8) * 1.2; };
+  const topDay = new THREE.Color(0x3b8fdc), topNight = new THREE.Color(0x02060f), topDusk = new THREE.Color(0x6a5aa0);
+  const cloudDay = new THREE.Color(0xffffff), cloudNight = new THREE.Color(0x2a3350);
+  W.update = function (time, cam) {
+    W.foam.position.x = SHORE + 1 + Math.sin(time * 0.8) * 1.2;
+    if (cam) { W.sky.position.copy(cam); W.stars.position.copy(cam); }
+    W.clouds.rotation.y = time * 0.0025;
+  };
   KB.world = W;
 })();

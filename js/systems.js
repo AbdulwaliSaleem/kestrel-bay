@@ -198,14 +198,14 @@ window.KB = window.KB || {};
       if ((v.ai && v.ai.kind === 'traffic' && d > 200) || (!v.ai && d > 260)) removeVehicle(G, v);
     }
     const traffic = G.vehicles.filter(v => v.ai && v.ai.kind === 'traffic').length;
-    if (traffic < 22) spawnTraffic(G, false);
+    for (let k = 0; k < Math.min(3, Math.ceil((22 - traffic) / 6)); k++) spawnTraffic(G, false); // refill faster when the streets are empty
     const parkedNear = G.vehicles.filter(v => !v.ai && !v.wreck && dist(v, pl) < 130).length;
     if (parkedNear < 5) {
       const W = Wd(), rp = W.randomRoadPoint(), d = Math.hypot(rp.x - pl.x, rp.z - pl.z);
       if (d > 60 && d < 140) { const dx = rp.to.x - rp.from.x, dz = rp.to.z - rp.from.z, l = Math.hypot(dx, dz), ux = dx / l, uz = dz / l; const x = rp.x - uz * 5.6, z = rp.z + ux * 5.6; if (!G.vehicles.some(o => dist(o, { x, z }) < 7)) spawnParked(G, x, z, Math.atan2(ux, uz)); }
     }
     for (let i = G.peds.length - 1; i >= 0; i--) { const p = G.peds[i]; if (dist(p, pl) > 135 || (p.state === 'down' && p.t <= 0)) { p.remove(); G.peds.splice(i, 1); } }
-    if (G.peds.length < 34) { spawnPed(G, false); spawnPed(G, false); }
+    for (let k = 0; k < Math.min(4, Math.ceil((34 - G.peds.length) / 5)); k++) spawnPed(G, false);
   }
 
   // ---------- jobs ----------
@@ -305,11 +305,13 @@ window.KB = window.KB || {};
   function initPickups(G) {
     const W = Wd(), cashGeo = new THREE.BoxGeometry(0.7, 0.36, 0.36), cashMat = new THREE.MeshLambertMaterial({ color: 0x2ecc71, emissive: 0x0a5c2c });
     const hpMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x333333 }), red = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
-    for (let i = 0; i < 30; i++) {
-      const kind = i < 24 ? 'cash' : 'health', bx = Math.floor(Math.random() * W.N), bz = Math.floor(Math.random() * W.N);
+    const ammoMat = new THREE.MeshLambertMaterial({ color: 0xff9f43, emissive: 0x5a2a00 }), ammoGeo = new THREE.BoxGeometry(0.7, 0.45, 0.45);
+    for (let i = 0; i < 36; i++) {
+      const kind = i < 24 ? 'cash' : i < 30 ? 'health' : 'ammo', bx = Math.floor(Math.random() * W.N), bz = Math.floor(Math.random() * W.N);
       const p = W.curbSpot(bx, bz, Math.floor(Math.random() * 4), Math.random());
       let mesh;
       if (kind === 'cash') mesh = new THREE.Mesh(cashGeo, cashMat);
+      else if (kind === 'ammo') mesh = new THREE.Mesh(ammoGeo, ammoMat);
       else { mesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), hpMat); const a = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.62), red), b = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.62, 0.62), red); mesh.add(a, b); }
       mesh.position.set(p.x, 1, p.z); G.scene.add(mesh);
       G.pickups.push({ x: p.x, z: p.z, kind, mesh, wait: 0 });
@@ -325,6 +327,7 @@ window.KB = window.KB || {};
       p.mesh.rotation.y += dt * 2; p.mesh.position.y = 0.9 + Math.sin(G.time * 3 + p.x) * 0.15;
       if (dist(p, pl) < (pc ? 3 : 1.5)) {
         if (p.kind === 'cash') { const a = 20 + Math.floor(Math.random() * 13) * 10; G.cash += a; KB.hud.feed('+$' + a); KB.audio.fx.pickup(); p.mesh.visible = false; p.wait = 70; }
+        else if (p.kind === 'ammo') { if (G.player.ammo < 200) { G.player.ammo = Math.min(200, G.player.ammo + 24); KB.hud.feed('+24 pistol ammo'); KB.audio.fx.pickup(); p.mesh.visible = false; p.wait = 80; } }
         else if (!pc && G.player.health < 100) { G.player.health = Math.min(100, G.player.health + 50); KB.hud.feed('+50 health'); KB.audio.fx.pickup(); p.mesh.visible = false; p.wait = 60; }
       }
     }
@@ -350,7 +353,9 @@ window.KB = window.KB || {};
     for (const j of G.jobs) out.push({ x: j.x, z: j.z, color: '#ffd27a', size: 11, label: JOBS[j.type].label, edge: true });
     for (const g of G.garages) out.push({ x: g.x, z: g.z, color: '#ff6fb5', size: 8, shape: 'sq', edge: false });
     out.push({ x: G.clinic.x, z: G.clinic.z, color: '#ffffff', size: 8, label: '+', shape: 'sq', edge: false });
-    for (const p of G.pickups) if (p.wait <= 0 && p.kind === 'cash') out.push({ x: p.x, z: p.z, color: '#2ecc71', size: 4 });
+    for (const p of G.pickups) if (p.wait <= 0 && p.kind !== 'health') out.push({ x: p.x, z: p.z, color: p.kind === 'cash' ? '#2ecc71' : '#ff9f43', size: 4 });
+    const hl = KB.extras && KB.extras.heli; if (hl) out.push({ x: hl.x, z: hl.z, color: Math.floor(t * 4) % 2 ? '#ff2033' : '#ffffff', size: 9, shape: 'sq', edge: true });
+    if (G.waypoint) out.push({ x: G.waypoint.x, z: G.waypoint.z, color: '#c08bff', size: 10, edge: true });
     if (G.mission && G.mission.target) out.push({ x: G.mission.target.x, z: G.mission.target.z, color: '#ffd27a', size: 12, edge: true });
     const flash = Math.floor(t * 4) % 2 ? '#ff2033' : '#2a6bff';
     for (const v of G.police) if (!v.wreck && v !== G.player.car) out.push({ x: v.x, z: v.z, color: G.wanted.level ? flash : '#6a8cff', size: 7 });

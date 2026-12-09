@@ -3,7 +3,7 @@ window.KB = window.KB || {};
 (function () {
   'use strict';
   let ctx = null, master, music, sfx, noiseBuf;
-  let engOsc, engOsc2, engGain, engFilter, sirenOsc, sirenGain, hornA, hornB, hornGain;
+  let engOsc, engOsc2, engGain, engFilter, sirenOsc, sirenGain, hornA, hornB, hornGain, screechGain, rotorGain, rotorLfoAmp;
   let muted = false, inCar = false, station = 0, nextTime = 0, step = 0, timer = null;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 
@@ -44,6 +44,16 @@ window.KB = window.KB || {};
     const hf = ctx.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 1800; hf.connect(hornGain);
     hornA = ctx.createOscillator(); hornA.type = 'square'; hornA.frequency.value = 392; hornA.connect(hf); hornA.start();
     hornB = ctx.createOscillator(); hornB.type = 'square'; hornB.frequency.value = 494; hornB.connect(hf); hornB.start();
+    // tyre screech (looped noise) and helicopter rotor (pulsed low noise)
+    const mkLoop = (type, freq, q) => {
+      const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (q) f.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = 0; s.connect(f); f.connect(g); g.connect(sfx); s.start(); return g;
+    };
+    screechGain = mkLoop('bandpass', 2300, 5);
+    rotorGain = mkLoop('lowpass', 240);
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 11; rotorLfoAmp = ctx.createGain(); rotorLfoAmp.gain.value = 0;
+    lfo.connect(rotorLfoAmp); rotorLfoAmp.connect(rotorGain.gain); lfo.start();
     nextTime = ctx.currentTime + 0.1;
     timer = setInterval(schedule, 25);
   }
@@ -124,7 +134,10 @@ window.KB = window.KB || {};
     pass: () => oneShot(t => { [60, 64, 67, 72, 76, 79].forEach((n, k) => tone('sawtooth', mtof(n), t + k * 0.09, 0.4, 0.12, sfx, 2600)); }),
     fail: () => oneShot(t => { [67, 63, 60, 55].forEach((n, k) => tone('triangle', mtof(n), t + k * 0.18, 0.5, 0.2, sfx)); }),
     door: () => oneShot(t => { noise(t, 0.12, 0.4, 'lowpass', 400, sfx); }),
-    star: () => oneShot(t => { tone('square', 880, t, 0.08, 0.1, sfx); tone('square', 660, t + 0.1, 0.1, 0.1, sfx); })
+    star: () => oneShot(t => { tone('square', 880, t, 0.08, 0.1, sfx); tone('square', 660, t + 0.1, 0.1, 0.1, sfx); }),
+    boom: v => oneShot(t => { const k = Math.min(1, v == null ? 1 : v); noise(t, 1.2, k, 'lowpass', 650, sfx); tone('sine', 52, t, 0.9, 0.8 * k, sfx); noise(t, 0.35, 0.45 * k, 'highpass', 2400, sfx); }),
+    nitro: () => oneShot(t => { noise(t, 0.7, 0.32, 'bandpass', 850, sfx); }),
+    land: v => oneShot(t => { noise(t, 0.25, Math.min(0.8, 0.2 + v * 0.03), 'lowpass', 300, sfx); tone('sine', 70, t, 0.2, 0.4, sfx); })
   };
 
   function update(dt, o) {
@@ -140,6 +153,9 @@ window.KB = window.KB || {};
     sirenGain.gain.setTargetAtTime(sv, t, 0.1);
     sirenOsc.frequency.setTargetAtTime((t * 1.6) % 1 < 0.5 ? 760 : 590, t, 0.03);
     hornGain.gain.setTargetAtTime(o.horn && !muted ? 0.12 : 0, t, 0.02);
+    screechGain.gain.setTargetAtTime(o.inCar && !muted ? Math.min(0.13, Math.max(0, (o.slip || 0) - 3) * 0.018) : 0, t, 0.06);
+    const hd = o.heliDist == null ? 999 : o.heliDist, hv = hd < 230 && !muted ? 0.22 * (1 - hd / 230) : 0;
+    rotorGain.gain.setTargetAtTime(hv, t, 0.2); rotorLfoAmp.gain.setTargetAtTime(hv, t, 0.2);
   }
 
   KB.audio = {
