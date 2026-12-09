@@ -1,3 +1,5 @@
+<p align="center"><img src="brand-kit/assets/logo.svg" width="560" alt="Kestrel Bay logo"></p>
+
 # Kestrel Bay
 
 An original open-world crime and driving game that runs in the browser. Explore a sunny low-poly coastal city on foot or by car, take jobs, and keep the police off your back.
@@ -64,5 +66,7 @@ Then open <http://localhost:8765> in a browser with WebGL.
 | `js/hud.js` | HUD updates, minimap and city map drawing, keyboard, mouse and touch input |
 | `js/audio.js` | Generated radio stations and sound effects |
 | `js/game.js` | Setup, player, camera, combat and the main loop |
+| `brand-kit/` | Logo, favicon and app icons, with their source files ([brand-kit/README.md](brand-kit/README.md)) |
+| `LOGO.md` | The design brief the logo and favicon were made from |
 
 For automated testing, open the page with `?test` in the URL. That adds `KB.step(frames)` so a script can advance the game by hand.
