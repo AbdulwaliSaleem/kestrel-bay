@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Kestrel Bay</title>
+<meta name="claude:search" content="Kestrel Bay is an original open-world crime and driving game that runs in the browser. You explore a sunny low-poly coastal city on foot or by car, take cars, run courier jobs and street races, and escape police chases driven by a five-star wanted level. It has a day and night cycle, traffic, pedestrians, a minimap and procedural radio stations, in the style of a third-person sandbox action game.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Rubik:wght@400;600;800&display=swap">
+<style>
+/* VOICE occasion: a sun-baked arcade crime sandbox, loud and warm
+   IDEA a beach-town postcard and a dashboard radio come to life
+   PICTURE the live 3D city fills the whole screen; HUD floats on its edges
+   COLOUR sunset coral #ff5a5f, palm teal #19c3b1, sand #ffd27a on deep ink #0d1020
+   TYPE Anton for display lettering, Rubik for HUD text
+   LAYOUT full-bleed canvas; mission top-left, cash and stars top-right, map bottom-left, speed bottom-right; phone adds thumb controls */
+:root{color-scheme:dark;--ink:#fff;--coral:#ff5a5f;--teal:#19c3b1;--sand:#ffd27a;--deep:#0d1020;--panel:rgba(13,16,32,.62)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#0d1020;color:var(--ink);font:16px/1.4 Rubik,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+#game{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;pointer-events:none;z-index:5;text-shadow:0 2px 0 rgba(0,0,0,.55)}
+#topr{top:max(14px,env(safe-area-inset-top,0px));right:16px;text-align:right}
+#cash{font:400 clamp(28px,4.4vw,44px)/1 Anton,Impact,sans-serif;color:#7dffb0;letter-spacing:.01em}
+#stars{margin-top:6px;font-size:26px;line-height:1;letter-spacing:2px;color:rgba(255,255,255,.22)}
+#stars b{color:#fff;font-weight:400}
+#stars.flash b{animation:blink .5s steps(2) infinite}
+@keyframes blink{50%{color:rgba(255,255,255,.25)}}
+#weap{margin-top:8px;font-weight:600;font-size:15px;color:var(--sand)}
+#topl{top:max(14px,env(safe-area-inset-top,0px));left:16px;max-width:min(380px,58vw)}
+#mission{background:var(--panel);border-left:4px solid var(--sand);padding:10px 14px;border-radius:6px;display:none}
+#mission h3{margin:0;font:400 22px/1.1 Anton,Impact,sans-serif;color:var(--sand)}
+#mission p{margin:4px 0 0;font-size:15px}
+#mtime{font:400 26px/1 Anton,Impact,sans-serif;color:#fff;margin-top:6px}
+#tip{margin-top:8px;background:var(--panel);padding:8px 12px;border-radius:6px;font-size:14px;display:none}
+#mapwrap{left:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));width:190px}
+#minimap{width:190px;height:190px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 6px 18px rgba(0,0,0,.45);background:#123;display:block}
+#hpbar{margin:8px 10px 0;height:9px;border-radius:5px;background:rgba(0,0,0,.5);overflow:hidden;border:1px solid rgba(255,255,255,.4)}
+#hp{height:100%;width:100%;background:linear-gradient(90deg,#3ddc84,#7dffb0)}
+#botr{right:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));text-align:right}
+#speed{font:400 54px/1 Anton,Impact,sans-serif;display:none}
+#speed small{font:600 15px Rubik,sans-serif;margin-left:4px;color:var(--sand)}
+#radio{font:400 24px/1.1 Anton,Impact,sans-serif;color:var(--teal);opacity:0;transition:opacity .4s}
+#zone{font:400 20px/1.1 Anton,Impact,sans-serif;color:#fff;opacity:0;transition:opacity .6s;margin-bottom:6px}
+#big{top:34%;left:0;right:0;text-align:center;font:400 clamp(44px,9vw,96px)/1 Anton,Impact,sans-serif;opacity:0;transition:opacity .35s}
+#big small{display:block;font:600 clamp(16px,2.4vw,22px) Rubik,sans-serif;margin-top:10px;color:#fff}
+#cross{top:50%;left:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid rgba(255,255,255,.8);border-radius:50%;display:none}
+#cross:after{content:"";position:absolute;left:8px;top:8px;width:2px;height:2px;background:#fff;border-radius:1px}
+#feed{top:120px;right:16px;text-align:right;font-size:15px;font-weight:600}
+#feed div{background:var(--panel);padding:5px 10px;border-radius:5px;margin-top:6px;animation:fade 4s forwards}
+@keyframes fade{0%{opacity:0;transform:translateX(12px)}8%{opacity:1;transform:none}80%{opacity:1}100%{opacity:0}}
+.screen{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:16px;background:radial-gradient(ellipse at 70% 110%,rgba(255,90,95,.55),transparent 60%),linear-gradient(180deg,rgba(13,16,32,.55),rgba(13,16,32,.92))}
+.card{width:min(760px,100%);max-height:100%;overflow:auto;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:22px;align-items:end}
+.logo{font:400 clamp(56px,11vw,112px)/.9 Anton,Impact,sans-serif;letter-spacing:-.01em;margin:0;background:linear-gradient(180deg,var(--sand) 0%,var(--coral) 70%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 rgba(0,0,0,.4))}
+.sub{font:600 18px Rubik,sans-serif;color:var(--teal);margin:8px 0 18px}
+.btn{pointer-events:auto;font:400 26px/1 Anton,Impact,sans-serif;color:#1a0d10;background:var(--sand);border:0;border-radius:8px;padding:14px 26px;min-height:48px;cursor:pointer;box-shadow:0 5px 0 #c2902f}
+.btn:hover{background:#ffe1a0}.btn:active{transform:translateY(3px);box-shadow:0 2px 0 #c2902f}
+.btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.btn.alt{background:transparent;color:#fff;box-shadow:inset 0 0 0 2px rgba(255,255,255,.6);margin-left:8px}
+.keys{background:rgba(0,0,0,.35);border-radius:10px;padding:14px 16px;font-size:14px}
+.keys h4{margin:0 0 6px;font:400 18px Anton,Impact,sans-serif;color:var(--sand)}
+.keys table{width:100%;border-collapse:collapse}.keys td{padding:3px 0;vertical-align:top}.keys td:first-child{color:var(--teal);font-weight:600;white-space:nowrap;padding-right:10px}
+#loadmsg{font-size:14px;color:#ccd;margin-top:12px}
+#pause{display:none}
+.touch{display:none}
+@media (pointer:coarse){.touch{display:block}.keys{display:none}}
+#stick{position:fixed;left:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35);z-index:6;touch-action:none}
+#knob{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.55)}
+#tbtns{position:fixed;right:18px;bottom:calc(120px + env(safe-area-inset-bottom,0px));z-index:6;display:grid;grid-template-columns:repeat(2,64px);gap:12px}
+#tbtns button{width:64px;height:64px;border-radius:50%;border:2px solid rgba(255,255,255,.5);background:rgba(13,16,32,.55);color:#fff;font:600 13px Rubik,sans-serif;touch-action:none}
+#tbtns button.on{background:rgba(255,90,95,.7)}
+@media (pointer:coarse){#mapwrap{left:auto;right:16px;bottom:auto;top:118px;width:120px}#minimap{width:120px;height:120px}#botr{bottom:calc(270px + env(safe-area-inset-bottom,0px))}}
+@media (max-width:640px){.card{grid-template-columns:minmax(0,1fr)}#speed{font-size:40px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud" id="topl"><div id="mission"><h3 id="mtitle"></h3><p id="mtext"></p><div id="mtime"></div></div><div id="tip"></div></div>
+<div class="hud" id="topr"><div id="cash">$0</div><div id="stars"></div><div id="weap">Fists</div></div>
+<div class="hud" id="feed"></div>
+<div class="hud" id="mapwrap"><canvas id="minimap" width="380" height="380"></canvas><div id="hpbar"><div id="hp"></div></div></div>
+<div class="hud" id="botr"><div id="zone"></div><div id="radio"></div><div id="speed"><span id="spv">0</span><small>km/h</small></div></div>
+<div class="hud" id="big"></div>
+<div class="hud" id="cross"></div>
+
+<div class="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <div id="tbtns">
+    <button id="tFire">Fire</button><button id="tJump">Jump</button>
+    <button id="tCar">Car</button><button id="tRadio">Radio</button>
+  </div>
+</div>
+
+<div class="screen" id="title">
+  <div class="card">
+    <div>
+      <h1 class="logo">Kestrel<br>Bay</h1>
+      <p class="sub">An open city on the warm coast. Take a car, take a job, and keep the heat off your back.</p>
+      <button class="btn" id="startBtn" disabled>Loading…</button>
+      <div id="loadmsg">Loading the 3D engine…</div>
+    </div>
+    <div class="keys">
+      <h4>Controls</h4>
+      <table>
+        <tr><td>W A S D</td><td>Move or drive</td></tr>
+        <tr><td>Mouse</td><td>Look around (click the city to lock)</td></tr>
+        <tr><td>Shift</td><td>Sprint</td></tr>
+        <tr><td>Space</td><td>Jump, or handbrake in a car</td></tr>
+        <tr><td>F</td><td>Get in or out of a car</td></tr>
+        <tr><td>Click</td><td>Punch or shoot</td></tr>
+        <tr><td>Q</td><td>Switch fists or pistol</td></tr>
+        <tr><td>R</td><td>Change radio station</td></tr>
+        <tr><td>H</td><td>Horn</td></tr>
+        <tr><td>P or Esc</td><td>Pause</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="pause">
+  <div class="card">
+    <div>
+      <h1 class="logo">Paused</h1>
+      <p class="sub" id="pstats"></p>
+      <button class="btn" id="resumeBtn">Resume</button><button class="btn alt" id="muteBtn">Sound on</button>
+    </div>
+    <div class="keys">
+      <h4>How it works</h4>
+      <table>
+        <tr><td>Jobs</td><td>Walk or drive into a yellow ring to start a job. Courier runs, street races, car repos and cash grabs all pay out.</td></tr>
+        <tr><td>Heat</td><td>Crimes raise your stars. Stay out of police sight to cool down, or pay $250 at a Fresh Coat garage (pink ring) to clear it.</td></tr>
+        <tr><td>Health</td><td>If you go down you wake up at the clinic and lose some cash.</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/world.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/systems.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
